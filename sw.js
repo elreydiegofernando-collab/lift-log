@@ -1,6 +1,6 @@
 // Service worker: precache every app file so it opens and works offline.
 // When you publish a change, bump CACHE_VERSION so phones pick up the new files cleanly.
-const CACHE_VERSION = 'v4';
+const CACHE_VERSION = 'v5';
 const CACHE_PREFIX = 'lift-log:' + self.registration.scope + ':';
 const CACHE = CACHE_PREFIX + CACHE_VERSION;
 

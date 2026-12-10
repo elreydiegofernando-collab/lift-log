@@ -10,6 +10,13 @@ import { weekStrip } from './week.js';
 import { APP_NAME } from '../config.js';
 import { exName } from '../names.js';
 import { renderWelcome } from './loadView.js';
+import { exportBackup } from './settings.js';
+
+// Folded cards stay as the user left them while the app is open; they start folded on every fresh load.
+let catchUpOpen = false;
+let goalsOpen = false;
+const BACKUP_DAYS = 7;
+const DAY_MS = 24 * 3600 * 1000;
 
 const dayLabel = (day, idx) => (day.weekday != null ? weekdayName(day.weekday) : t('dayOf', { n: idx + 1, total: state.program.days.length }));
 const dayHref = (day) => `#/program/day/${encodeURIComponent(day.id)}`;
@@ -35,14 +42,34 @@ export function renderToday(el) {
       icon('next', 18)) : null,
     state.active ? resumeCard() : null,
     !state.active && todayPlan && todayPlan.rest ? restCard(todayPlan) : null,
-    weekCard(ws),
+    // The day's workout comes first; the catch-up card is one folded line below it.
+    day ? nextCard(day, nextIdx, !!state.active) : emptyProgramCard(),
+    state.active ? null : backupReminder(),
     showCatchUp ? catchUpCard(ws, nextIdx) : null,
     !state.active && day && ws.behind && !ws.doneToday && dismissed ? h('div', { class: 'rolling' },
       h('span', null, t('rollingForward')),
       h('button', { class: 'link-btn', type: 'button', onclick: () => { delete state.flags.catchUpDismissed; save.flags(); app.refresh(); } }, t('showOptions'))) : null,
-    day ? nextCard(day, nextIdx, !!state.active) : emptyProgramCard(),
+    weekCard(ws),
     goalsCard()
   );
+}
+
+// A gentle reminder when the last backup is more than 7 days old, or there is none.
+function backupReminder() {
+  const last = state.flags.lastExport;
+  const age = Number.isFinite(last) ? Date.now() - last : Infinity;
+  if (age <= BACKUP_DAYS * DAY_MS) return null;
+  const text = age === Infinity ? t('backupRemindNever') : t('backupRemindOld', { n: Math.floor(age / DAY_MS) });
+  return h('section', { class: 'card backup-nudge', 'aria-label': t('backup') },
+    h('p', { class: 'backup-nudge-text' }, icon('download', 20), h('span', null, text)),
+    h('button', { class: 'btn btn-secondary btn-big', type: 'button', onclick: () => { exportBackup(() => app.refresh()); } }, t('backupNow')));
+}
+
+// One tap: start today's workout at the chosen energy with the goal chosen in Settings.
+function quickStart(idx, energy) {
+  if (state.active) { go('#/workout'); return; }
+  startSession(idx, 'full', { energy });
+  go('#/workout');
 }
 
 function restCard(d) {
@@ -79,8 +106,14 @@ function catchUpCard(ws, nextIdx) {
   const day = days[nextIdx];
   const fIdx = followingIndex(nextIdx);
   const extras = fIdx != null ? priorityLifts(days[fIdx]) : [];
-  return h('section', { class: 'card catchup', 'aria-labelledby': 'cu-title' },
-    h('h2', { class: 'card-title', id: 'cu-title' }, t('catchUpTitle')),
+  return h('details', {
+    class: 'card catchup fold', open: catchUpOpen ? true : null,
+    ontoggle: (ev) => { catchUpOpen = ev.target.open; }
+  },
+  h('summary', null,
+    h('span', { class: 'fold-main' }, `${tn('daysLeft', ws.available)}, ${tn('sessionsToGo', ws.remaining, { n: fmtNum(ws.remaining, 1) })}`),
+    h('span', { class: 'fold-hint' }, t('showOptions'))),
+  h('div', { class: 'fold-body' },
     h('p', { class: 'muted' }, t('catchUpBody', { remaining: fmtNum(ws.remaining, 1), days: ws.available })),
     h('div', { class: 'choice-list' },
       choice({
@@ -97,7 +130,7 @@ function catchUpCard(ws, nextIdx) {
         title: t('minimumChoiceTitle'), sub: t('minimumChoiceSub', { n: day.minimum.minutes }),
         disabled: !day.minimum.exercises.length,
         onclick: () => openStartSheet(nextIdx, 'minimum')
-      })));
+      }))));
 }
 
 function previewList(items) {
@@ -109,6 +142,8 @@ function previewList(items) {
 
 function nextCard(day, idx, hasActive) {
   const empty = !day.exercises.length;
+  // A day with a wrist-heavy exercise keeps the longer start sheet (it holds the wrist switch).
+  const wristDay = day.exercises.some((e) => e.wristLoad === 'high');
   return h('section', { class: 'card next-card' },
     h('p', { class: 'eyebrow' }, `${t('upNext')} · ${dayLabel(day, idx)}`),
     h('h2', { class: 'display-2' }, day.title || t('untitledDay')),
@@ -119,8 +154,18 @@ function nextCard(day, idx, hasActive) {
         h('button', { class: 'btn btn-primary btn-big', type: 'button', onclick: () => markDone(idx) }, icon('check'), t('markDone')),
         h('a', { class: 'btn btn-secondary btn-big', href: dayHref(day) }, icon('plus'), t('addExercises')))
       : h('div', { class: 'btn-col' },
-        h('button', { class: 'btn btn-primary btn-big', type: 'button', onclick: () => openStartSheet(idx, 'full') },
-          icon('play'), t('startWorkout')),
+        wristDay
+          ? h('button', { class: 'btn btn-primary btn-big', type: 'button', onclick: () => openStartSheet(idx, 'full') }, icon('play'), t('startWorkout'))
+          : h('button', { class: 'btn btn-primary btn-big btn-two start-btn', type: 'button', onclick: () => quickStart(idx, 'normal') },
+            icon('play'),
+            h('span', { class: 'two' }, h('span', null, t('startNow')), h('small', null, t('startNormalSub', { g: goalLabel(state.settings.goal) })))),
+        wristDay ? null : h('div', { class: 'start-energy' },
+          h('p', { class: 'fine' }, t('startOrPick')),
+          h('div', { class: 'btn-row' },
+            h('button', { class: 'btn btn-secondary', type: 'button', onclick: () => quickStart(idx, 'low') },
+              h('span', { class: 'energy-dot e-low', 'aria-hidden': 'true' }), t('energyLow')),
+            h('button', { class: 'btn btn-secondary', type: 'button', onclick: () => quickStart(idx, 'high') },
+              h('span', { class: 'energy-dot e-high', 'aria-hidden': 'true' }), t('energyHigh')))),
         day.minimum.exercises.length ? h('button', { class: 'btn btn-secondary btn-big btn-two', type: 'button', onclick: () => openStartSheet(idx, 'minimum') },
           icon('home'),
           h('span', { class: 'two' }, h('span', null, t('cantMakeGym')), h('small', null, t('minimumSub', { n: day.minimum.minutes })))) : null)),
@@ -142,9 +187,10 @@ async function markDone(idx) {
 function goalsCard() {
   const goals = state.program.goals || [];
   if (!goals.length) return null;
+  // Starts folded on every fresh load (one line, tap to open).
   return h('details', {
-    class: 'card goals-card', open: state.flags.goalsClosed ? null : true,
-    ontoggle: (ev) => { const closed = !ev.target.open; if (!!state.flags.goalsClosed !== closed) { state.flags.goalsClosed = closed; save.flags(); } }
+    class: 'card goals-card', open: goalsOpen ? true : null,
+    ontoggle: (ev) => { goalsOpen = ev.target.open; }
   },
   h('summary', null, h('span', { class: 'card-title' }, icon('star', 20), t('weeklyGoals'))),
   h('ul', { class: 'goals-list' }, goals.map((g) => h('li', null, g))));

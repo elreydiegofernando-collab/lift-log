@@ -538,7 +538,21 @@ const en = {
   stepN: 'Step {n}',
   welcomeBackupNote: 'Everything stays on this phone. Export a backup now and then: Settings, then Backup.',
   welcomeLead: 'A workout log that lives on your phone. No account, and nothing is sent anywhere.',
-  welcomeTitle: 'Welcome'
+  welcomeTitle: 'Welcome',
+  // 1.3: one-tap Start, last time by set, machine settings, backup reminder
+  startNow: 'Start',
+  startNormalSub: 'Normal energy · {g}',
+  startOrPick: 'Or start at a different energy:',
+  lastBySet: 'Last time, each set',
+  msTitle: 'Machine settings',
+  msAdd: 'Add machine settings',
+  msAddMore: 'Add another setting',
+  msSeat: 'Seat',
+  msPad: 'Pad',
+  msOther: 'Other',
+  backupNow: 'Back up now',
+  backupRemindNever: 'No backup yet. One tap saves your log.',
+  backupRemindOld: 'Your last backup was {n} days ago.'
 };
 
 const es = {
@@ -1078,7 +1092,21 @@ const es = {
   stepN: 'Paso {n}',
   welcomeBackupNote: 'Todo se queda en este teléfono. Exporta un respaldo de vez en cuando: Ajustes, luego Respaldo.',
   welcomeLead: 'Un registro de entrenamientos que vive en tu teléfono. Sin cuenta, y no se envía nada a ningún lado.',
-  welcomeTitle: 'Te damos la bienvenida'
+  welcomeTitle: 'Te damos la bienvenida',
+  // 1.3: Empezar con un toque, la última vez serie por serie, ajustes de la máquina, aviso de respaldo
+  startNow: 'Empezar',
+  startNormalSub: 'Energía normal · {g}',
+  startOrPick: 'O empieza con otra energía:',
+  lastBySet: 'La última vez, serie por serie',
+  msTitle: 'Ajustes de la máquina',
+  msAdd: 'Agregar ajustes de la máquina',
+  msAddMore: 'Agregar otro ajuste',
+  msSeat: 'Asiento',
+  msPad: 'Almohadilla',
+  msOther: 'Otro',
+  backupNow: 'Respaldar ahora',
+  backupRemindNever: 'Aún no hay respaldo. Un toque guarda tu registro.',
+  backupRemindOld: 'Tu último respaldo fue hace {n} días.'
 };
 
 const dict = { en, es };

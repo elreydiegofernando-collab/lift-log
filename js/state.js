@@ -37,8 +37,52 @@ export const state = {
   body: [],
   active: null,
   flags: {},
-  feedback: []
+  feedback: [],
+  machine: {} // machine settings per exercise name: { [normalized name]: { seat, pad, other } }
 };
+
+// ---------- Machine settings (12/10/2026) ----------
+// Up to three short fields per exercise, kept on the phone with the rest of the data and in the backup.
+export const MACHINE_FIELDS = ['seat', 'pad', 'other'];
+export const MACHINE_MAX = 24;
+export const machineKey = (name) => String(name ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+const BAD_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+// Cleans a stored or imported machine-settings object; anything odd is dropped, never thrown.
+export function normalizeMachine(m) {
+  const out = {};
+  if (!m || typeof m !== 'object' || Array.isArray(m)) return out;
+  let n = 0;
+  for (const k of Object.keys(m)) {
+    if (n >= 1000) break;
+    const key = machineKey(k);
+    const v = m[k];
+    if (!key || key.length > 120 || BAD_KEYS.has(key) || !v || typeof v !== 'object') continue;
+    const row = {};
+    for (const f of MACHINE_FIELDS) {
+      const s = typeof v[f] === 'string' || typeof v[f] === 'number' ? String(v[f]).trim().slice(0, MACHINE_MAX) : '';
+      if (s) row[f] = s;
+    }
+    if (Object.keys(row).length) { out[key] = row; n++; }
+  }
+  return out;
+}
+
+export const machineFor = (name) => {
+  const k = machineKey(name);
+  return Object.prototype.hasOwnProperty.call(state.machine, k) ? state.machine[k] : null;
+};
+
+// Sets one field ('seat' | 'pad' | 'other') for an exercise; a blank value removes it.
+export function setMachine(name, field, value) {
+  const k = machineKey(name);
+  if (!k || BAD_KEYS.has(k) || !MACHINE_FIELDS.includes(field)) return;
+  const v = String(value ?? '').trim().slice(0, MACHINE_MAX);
+  const row = { ...(machineFor(name) || {}) };
+  if (v) row[field] = v; else delete row[field];
+  if (Object.keys(row).length) state.machine[k] = row; else delete state.machine[k];
+  return save.machine();
+}
 
 const int = (v, lo, hi, d) => {
   const n = parseInt(v, 10);
@@ -193,6 +237,8 @@ export async function loadState() {
   state.active = store.get('active', null);
   state.flags = store.get('flags', {});
   state.feedback = store.get('feedback', []);
+  // New 12/10/2026: machine settings. A phone with no saved copy starts empty; nothing else changed shape.
+  state.machine = normalizeMachine(store.get('machine', {}));
   if (!GOALS.includes(state.settings.goal)) state.settings.goal = 'asWritten';
   await applyUpdates();
 }
@@ -205,7 +251,8 @@ export const save = {
   body: () => store.set('body', state.body),
   active: () => (state.active ? store.set('active', state.active) : store.del('active')),
   flags: () => store.set('flags', state.flags),
-  feedback: () => store.set('feedback', state.feedback)
+  feedback: () => store.set('feedback', state.feedback),
+  machine: () => store.set('machine', state.machine)
 };
 
 export async function resetProgram() {
@@ -244,7 +291,8 @@ export function backupObject() {
     seq: state.seq,
     sessions: state.sessions,
     body: state.body,
-    feedback: state.feedback
+    feedback: state.feedback,
+    machineSettings: state.machine
   };
 }
 
@@ -260,7 +308,9 @@ export function readBackup(data) {
     program: data.program && typeof data.program === 'object' ? data.program : null,
     baseProgram: data.baseProgram && typeof data.baseProgram === 'object' && Array.isArray(data.baseProgram.days) && data.baseProgram.days.length ? data.baseProgram : null,
     seq: data.seq && typeof data.seq === 'object' ? { lastDayId: data.seq.lastDayId ?? null } : { lastDayId: null },
-    feedback: Array.isArray(data.feedback) ? data.feedback.filter((f) => f && typeof f === 'object' && typeof f.text === 'string') : []
+    feedback: Array.isArray(data.feedback) ? data.feedback.filter((f) => f && typeof f === 'object' && typeof f.text === 'string') : [],
+    // null = an older backup without machine settings: the settings already on this phone stay.
+    machineSettings: data.machineSettings && typeof data.machineSettings === 'object' ? normalizeMachine(data.machineSettings) : null
   };
 }
 
@@ -279,10 +329,12 @@ export async function restoreBackup(b) {
   state.sessions = b.sessions.sort(bySession);
   state.body = b.body;
   state.feedback = b.feedback || [];
+  if (b.machineSettings) state.machine = b.machineSettings;
   if (!GOALS.includes(state.settings.goal)) state.settings.goal = 'asWritten';
   fixNames();
   await Promise.all([
     save.feedback(),
+    save.machine(),
     save.settings(),
     b.program ? store.set('program', state.program) : store.del('program'),
     save.seq(),

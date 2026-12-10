@@ -2,9 +2,10 @@
 import { h, mount, openSheet, confirmSheet, toast, go, debounce, energyChoices } from '../ui.js';
 import { t, tn } from '../i18n.js';
 import { icon } from '../icons.js';
-import { state, save, uid } from '../state.js';
-import { sessionKind, norm, round, restFor, sessionPRs, weekStatus, isLift, stepFor } from '../logic.js';
-import { fmtSets, fmtNum, fmtClock, fmtDuration, unitLabel, planTextOf, timeSuf, energyLabel, goalLabel, sideText, bwText, coreNoteText } from '../format.js';
+import { state, save, uid, MACHINE_FIELDS, MACHINE_MAX, machineFor, setMachine } from '../state.js';
+import { sessionKind, norm, round, restFor, sessionPRs, weekStatus, isLift, stepFor, lastPerformance } from '../logic.js';
+import { fmtSets, fmtNum, fmtClock, fmtDuration, fmtDay, unitLabel, planTextOf, timeSuf, energyLabel, goalLabel, sideText, bwText, coreNoteText } from '../format.js';
+import { exportBackup } from './settings.js';
 import { exName, exHow } from '../names.js';
 import { prefill, refillAll, suggestFor, finishSession, discardActive, startRest, newSetFor } from '../session.js';
 import { unlockAudio, keepAwake } from '../timer.js';
@@ -48,6 +49,8 @@ function exerciseView(a, ex) {
   const kind = sessionKind(a);
   const { last, sug } = suggestFor(ex, kind, a);
   const lift = isLift(ex);
+  // What was really done last time (not the starting point), set by set; none when there is no history.
+  const prior = lastPerformance(ex.name, kind, { excludeId: a.id, start: null });
   const tags = [
     ex.group ? h('span', { class: 'tag' }, ex.group) : null,
     ex.core ? h('span', { class: 'tag tag-core' }, t('coreTag')) : null,
@@ -77,8 +80,10 @@ function exerciseView(a, ex) {
       ex.core ? h('p', { class: 'safety' }, icon('info', 18), h('span', null, coreNoteText())) : null,
       h('div', { class: 'wk-last' },
         h('div', { class: 'kv' }, h('span', { class: 'kv-k' }, lastLabel), h('span', { class: 'kv-v' }, lastValue)),
+        prior ? lastSetsRow(ex, prior) : null,
         lift ? (sug ? suggestionView(ex, sug) : null) : asWrittenView(a, ex)),
       ex.note ? h('p', { class: 'wk-exnote' }, icon('note', 16), h('span', null, ex.note)) : null),
+    machineBox(ex),
     ex.skipped ? skippedPanel(ex) : setsPanel(a, ex),
     h('div', { class: 'action-row' },
       h('button', { class: 'act', type: 'button', onclick: () => openSwap(ex) }, icon('swap'), h('span', null, t('swap'))),
@@ -88,6 +93,48 @@ function exerciseView(a, ex) {
     h('div', { class: 'nav-row' },
       h('button', { class: 'btn btn-secondary', type: 'button', disabled: a.cur === 0, onclick: () => moveTo(a.cur - 1) }, icon('back', 18), t('prev')),
       h('button', { class: 'btn btn-secondary', type: 'button', disabled: a.cur >= a.exercises.length - 1, onclick: () => moveTo(a.cur + 1) }, t('next'), icon('next', 18))));
+}
+
+// Last time's sets for this exercise, each as weight x reps (plain numbers).
+function lastSetsRow(ex, prior) {
+  const anyWeight = isLift(ex) && prior.sets.some((s) => s.weight > 0);
+  return h('div', { class: 'kv' },
+    h('span', { class: 'kv-k' }, t('lastBySet')),
+    h('span', { class: 'last-sets' },
+      prior.sets.map((s) => h('span', { class: 'set-pill' }, setShort(s, ex))),
+      anyWeight ? h('span', { class: 'set-pill-unit' }, unitLabel()) : null));
+}
+
+// Machine settings (Seat, Pad, Other) saved per exercise. Hidden until one is added; edited right here.
+let msOpenFor = null;
+function machineBox(ex) {
+  const cur = machineFor(ex.name) || {};
+  const filled = MACHINE_FIELDS.filter((f) => cur[f]);
+  const editing = msOpenFor === ex.id;
+  const shown = editing ? MACHINE_FIELDS : filled;
+  const label = { seat: t('msSeat'), pad: t('msPad'), other: t('msOther') };
+  const openAdd = () => {
+    msOpenFor = ex.id;
+    draw();
+    const inputs = root ? [...root.querySelectorAll('.ms-box input')] : [];
+    try { (inputs.find((i) => !i.value) || inputs[0])?.focus(); } catch { /* ignore */ }
+  };
+  if (!shown.length) {
+    return h('div', { class: 'ms-link' },
+      h('button', { class: 'link-btn ms-add', type: 'button', onclick: openAdd }, icon('plus', 18), t('msAdd')));
+  }
+  return h('section', { class: 'card ms-box', 'aria-label': t('msTitle') },
+    h('p', { class: 'ms-head' }, t('msTitle')),
+    h('div', { class: 'ms-fields' }, shown.map((f) => {
+      const input = h('input', {
+        class: 'text-input', type: 'text', value: cur[f] || '', maxlength: String(MACHINE_MAX),
+        autocomplete: 'off', enterkeyhint: 'done', 'aria-label': `${t('msTitle')}: ${label[f]}`
+      });
+      input.addEventListener('input', () => { setMachine(ex.name, f, input.value); });
+      return h('label', { class: 'field ms-field' }, h('span', { class: 'field-label' }, label[f]), input);
+    })),
+    !editing && filled.length < MACHINE_FIELDS.length
+      ? h('button', { class: 'link-btn ms-add', type: 'button', onclick: openAdd }, icon('plus', 18), t('msAddMore')) : null);
 }
 
 // Energy check-in for this workout; tap to change it (open sets refill from the new suggestion).
@@ -240,6 +287,7 @@ function moveTo(i) {
   const a = state.active;
   if (i < 0 || i >= a.exercises.length) return;
   a.cur = i;
+  msOpenFor = null;
   const ex = a.exercises[i];
   ex.sel = firstUndone(ex);
   save.active();
@@ -443,6 +491,9 @@ export function renderSummary(el, id) {
       h('ul', { class: 'sum-list' }, s.exercises.map((e) => h('li', { class: e.skipped ? 'skip' : '' },
         h('span', { class: 'sum-name' }, exName(e.name)),
         h('span', { class: 'sum-sets' }, e.skipped ? t('skipped') : fmtSets(e.sets, e.timeUnit || e.isTime, s.unit, isLift(e))))))),
+    h('div', { class: 'summary-backup' },
+      h('button', { class: 'btn btn-secondary btn-big', type: 'button', onclick: () => { exportBackup(() => renderSummary(el, id)); } }, icon('download'), t('backupNow')),
+      h('p', { class: 'fine center' }, state.flags.lastExport ? t('lastBackup', { date: fmtDay(state.flags.lastExport) }) : t('noBackupYet'))),
     h('button', { class: 'btn btn-primary btn-big', type: 'button', onclick: () => go('#/today') }, t('done')),
     h('a', { class: 'btn btn-ghost btn-block feedback-link', href: '#/feedback' }, icon('idea', 20), t('feedbackLink')));
 }
